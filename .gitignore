@@ -1,0 +1,21 @@
+# Зависимости Node.js (не отправляем в Git; Render установит их сам по package.json)
+node_modules/
+
+# Секреты и локальные переменные окружения (ключ Gemini задаём в Render Environment)
+.env
+.env.*
+!.env.example
+
+# Логи и кэш пакетов
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.npm/
+
+# Системные файлы Windows и служебные файлы VS Code
+Thumbs.db
+Desktop.ini
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
