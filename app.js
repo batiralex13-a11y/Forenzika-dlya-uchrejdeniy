@@ -999,6 +999,7 @@ function resetAndStartSim() {
   state.simTimerSec = 180;
   state.simRunning = true;
   prof.scannedFiles = {};
+  prof.custodyLog = [];
   prof.scanDone = false;
   prof.protocolResult = null;
   state.protoMessage = "Таймер запущен (03:00). Выберите файлы виртуального ПК и нажмите «Сканировать и зафиксировать улику».";
@@ -1008,27 +1009,17 @@ function resetAndStartSim() {
   renderAll();
 }
 
-function runFullPcScan() {
-  const prof = getCurrentProfile();
-  if (!prof) return;
-  state.simRunning = true;
-  startSimCountdown();
-  prof.scanDone = true;
-  PC_ARTIFACTS.forEach(file => {
-    prof.scannedFiles[file.id] = true;
-  });
-  state.protoMessage = "Сканирование завершено: все 4 объекта исследованы и зафиксированы как улики (4 / 4). Заполните протокол и нажмите «Защитить ПК и сдать протокол».";
-  recalcPoints(prof);
-  persistCurrentProfile();
-  renderAll();
-}
-
 function inspectAndCaptureArtifact(fileId) {
   const prof = getCurrentProfile();
   if (!prof) return;
   state.simRunning = true;
   startSimCountdown();
   state.selectedFileId = fileId;
+  const found = PC_ARTIFACTS.find(a => a.id === fileId);
+  prof.custodyLog = prof.custodyLog || [];
+  if (found && !prof.scannedFiles[fileId]) {
+    prof.custodyLog.push({ time: new Date().toLocaleString("ru-RU"), name: found.name, hash: found.hash });
+  }
   prof.scannedFiles[fileId] = true;
   const count = Object.keys(prof.scannedFiles).length;
   if (count >= PC_ARTIFACTS.length) {
@@ -1919,7 +1910,15 @@ async function runBiometricScan() {
   if (qEl) state.bioScanQuality = Number(qEl.value) || 80;
 
   drawBioScanPreview();
-  const canvas = document.getElementById("bio-scan-canvas");
+  let canvas = document.getElementById("bio-scan-canvas");
+  if (state.bioUploadedImage) {
+    const img = state.bioUploadedImage;
+    const ratio = Math.min(1, 4000 / Math.max(img.width, img.height));
+    canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.width * ratio));
+    canvas.height = Math.max(1, Math.round(img.height * ratio));
+    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+  }
   const metrics = canvas && canvas.getContext
     ? analyzeCanvasPixelMetrics(canvas)
     : { avgLum: 45, contrastPct: 70, lsbEntropy: 0.99 };
@@ -2001,6 +2000,32 @@ async function runBiometricScan() {
   }
 
   renderAll();
+}
+
+function downloadBioReport() {
+  const r = state.bioForensicReport;
+  const prof = getCurrentProfile();
+  if (!r || !prof) return;
+  const text = [
+    "УЧЕБНЫЙ КРИМИНАЛИСТИЧЕСКИЙ ОТЧЁТ",
+    `Вещдок: ${r.evidenceId}`,
+    `Дата и время: ${r.timestamp}`,
+    `Исследователь: ${prof.username}`,
+    `Источник: ${state.bioScanSourceName}`,
+    `SHA-256: ${state.bioScanHash}`,
+    `Сигнатура: ${r.sigText}${r.mismatch ? " [расхождение с расширением]" : ""}`,
+    `Размер: ${r.dimsText}`,
+    `Яркость: ${r.avgLum}% | Контраст: ${r.contrastPct}% | LSB-энтропия: ${r.lsbEntropy}`,
+    `Наблюдения: ${r.anomaliesText}`,
+    "",
+    "Описание ИИ (требует проверки человеком):",
+    state.bioAiDescription || "нет"
+  ].join("\n");
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+  link.download = `${r.evidenceId}.txt`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 function drawBioScanPreview() {
@@ -2115,18 +2140,130 @@ function renderLabTab(prof) {
             <div id="sim-timer-display" class="timer-box">${formatTime(state.simTimerSec)}</div>
           </div>
           <div>
-            <h3 style="margin:0 0 4px;">Симулятор расследования вирусов на виртуальном ПК (WS-FORENSIC-04)</h3>
+            <h3 style="margin:0 0 4px;">Задание 1. Расследуйте инцидент на виртуальном ПК (WS-FORENSIC-04)</h3>
             <div class="muted">
-              За ограниченное время исследуйте файлы на виртуальном компьютере, зафиксируйте улики (0 / 4 → 4 / 4), определите угрозу, источник и меры защиты.
+              За ограниченное время исследуйте файлы на виртуальном компьютере, зафиксируйте улики (нужно собрать все 4), определите угрозу, источник и меры защиты.
             </div>
           </div>
         </div>
 
         <div style="display:flex; flex-wrap:wrap; gap:8px;">
           <button type="button" class="success" onclick="resetAndStartSim()">Старт / Перезапуск</button>
-          <button type="button" class="primary" onclick="runFullPcScan()">Запустить сканер ПК</button>
         </div>
       </div>
+    </section>
+
+    <section class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+        <h3 style="margin:0;">Файловая система виртуального ПК</h3>
+        <span class="status-tag ${allScanned ? "tag-done" : "tag-pending"}">
+          УЛИК СОБРАНО: ${scannedCount} / ${PC_ARTIFACTS.length}
+        </span>
+      </div>
+
+      <div class="grid-2">
+        ${PC_ARTIFACTS.map(file => {
+          const isDone = Boolean(scannedMap[file.id]);
+          const isSel = file.id === selectedFile.id;
+          return `
+            <div class="file-item ${isSel ? "selected" : ""}" onclick="selectPcFile('${file.id}')">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <strong class="mono" style="color:#7dd3fc;">${escapeHtml(file.name)}</strong>
+                <span class="status-tag ${isDone ? "tag-done" : "tag-pending"}">${isDone ? "ИССЛЕДОВАНО" : "ОЖИДАЕТ СКАН"}</span>
+              </div>
+              <div class="mono muted" style="margin-top:5px; word-break:break-all;">${escapeHtml(file.path)}</div>
+              <div style="margin-top:8px; font-size:0.85rem; color:${isDone ? "#6ee7b7" : "#94a3b8"};">
+                ${isDone ? `Улика зафиксирована: ${escapeHtml(file.role)}` : "Нажмите, чтобы выбрать и просканировать объект"}
+              </div>
+            </div>
+          `;
+        }).join("")}
+      </div>
+
+      <div class="panel" style="margin-top:14px;">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">
+          <div>
+            <div class="mono" style="font-weight:700; color:#f8fafc;">Выбранный объект: ${escapeHtml(selectedFile.name)}</div>
+            <div class="mono muted" style="font-size:0.8rem;">SHA-256: ${escapeHtml(selectedFile.hash)}</div>
+          </div>
+          <button type="button" class="primary" onclick="inspectAndCaptureArtifact('${selectedFile.id}')">
+            ${selectedScanned ? "Повторно проверить и зафиксировать улику" : "Сканировать и зафиксировать улику"}
+          </button>
+        </div>
+        <div style="margin-top:10px; font-size:0.92rem;">
+          <strong>Результат анализа:</strong> ${escapeHtml(selectedFile.finding)}
+        </div>
+      </div>
+      ${(prof.custodyLog || []).length ? `
+        <div class="panel" style="margin-top:14px;">
+          <strong>Журнал улик (цепочка хранения)</strong>
+          <ol class="mono" style="margin:8px 0 0; padding-left:20px; font-size:0.8rem; word-break:break-all;">
+            ${prof.custodyLog.map(e => `<li style="margin-bottom:6px;">${escapeHtml(e.time)} • ${escapeHtml(e.name)} • изъял: ${escapeHtml(prof.username)}<br><span class="muted">SHA-256: ${escapeHtml(e.hash)}</span></li>`).join("")}
+          </ol>
+        </div>
+      ` : ""}
+    </section>
+
+    <section class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+        <h3 style="margin:0;">Протокол следователя: классификация, вектор атаки и защита ПК</h3>
+        <span class="status-tag ${allScanned ? "tag-done" : "tag-pending"}">Улик собрано: ${scannedCount} / ${PC_ARTIFACTS.length}</span>
+      </div>
+
+      <div class="grid-3">
+        <div>
+          <label class="muted" style="display:block; margin-bottom:6px;">1. Какой вирус / объект сработал?</label>
+          <select id="proto-threat" style="width:100%;">
+            <option value="">— выберите ответ —</option>
+            ${[...PC_ARTIFACTS].sort((x, y) => x.role.localeCompare(y.role, "ru")).map(a => `<option value="${escapeHtml(a.role)}" ${state.protoThreat === a.role ? "selected" : ""}>${escapeHtml(a.role)}</option>`).join("")}
+          </select>
+        </div>
+
+        <div>
+          <label class="muted" style="display:block; margin-bottom:6px;">2. Откуда пришёл вирус / источник?</label>
+          <select id="proto-vector" style="width:100%;">
+            <option value="">— выберите ответ —</option>
+            ${[...PC_ARTIFACTS].sort((x, y) => x.vector.localeCompare(y.vector, "ru")).map(a => `<option value="${escapeHtml(a.vector)}" ${state.protoVector === a.vector ? "selected" : ""}>${escapeHtml(a.vector)}</option>`).join("")}
+          </select>
+        </div>
+
+        <div>
+          <label class="muted" style="display:block; margin-bottom:6px;">3. Как закрыть дыру и защитить ПК?</label>
+          <select id="proto-fix" style="width:100%;">
+            <option value="">— выберите ответ —</option>
+            ${[...PC_ARTIFACTS].sort((x, y) => x.remediation.localeCompare(y.remediation, "ru")).map(a => `<option value="${escapeHtml(a.remediation)}" ${state.protoFix === a.remediation ? "selected" : ""}>${escapeHtml(a.remediation)}</option>`).join("")}
+          </select>
+        </div>
+      </div>
+
+      <div style="margin-top:14px; display:flex; flex-wrap:wrap; align-items:center; gap:10px;">
+        <button type="button" class="primary" onclick="submitInvestigationProtocol()">Защитить ПК и сдать протокол</button>
+        <span class="muted">Проверка работает сразу по нажатию кнопки и начисляет баллы за точный разбор.</span>
+      </div>
+
+      ${state.protoMessage ? `
+        <div class="feedback-box" style="margin-top:12px;">${escapeHtml(state.protoMessage)}</div>
+      ` : ""}
+
+      ${prof.protocolResult ? `
+        <div class="feedback-box ${prof.protocolResult.passed ? "feedback-ok" : "feedback-err"}" style="margin-top:12px;">
+          <div style="font-weight:700; margin-bottom:6px;">
+            ${prof.protocolResult.passed
+              ? "Протокол принят: виртуальный ПК защищён, инцидент расследован корректно."
+              : "Протокол требует уточнения: проверьте отмеченные пункты ниже."}
+          </div>
+          <div class="muted" style="margin-bottom:8px;">
+            Зафиксировано улик при сдаче: ${prof.protocolResult.scannedCount} из ${prof.protocolResult.totalFiles} • Время: ${escapeHtml(prof.protocolResult.submittedAt)}
+          </div>
+          <ul style="margin:0; padding-left:18px;">
+            ${prof.protocolResult.checks.map(ch => `
+              <li style="margin-bottom:4px;">
+                <strong>${escapeHtml(ch.label)}:</strong> ${ch.ok ? "Верно" : "Неверно, перечитайте результаты анализа улик"}
+              </li>
+            `).join("")}
+          </ul>
+        </div>
+      ` : ""}
     </section>
 
     <section class="card">
@@ -2140,7 +2277,7 @@ function renderLabTab(prof) {
             <span class="status-tag ${prof.defuseWon ? "tag-done" : (state.defuseBreached ? "tag-err" : "tag-pending")}">
               ${prof.defuseWon ? "ПК СПАСЁН • АТАКА ОТБИТА" : (state.defuseBreached ? "КОМПЬЮТЕР ВЗЛОМАН" : `УГРОЗ СНЯТО: ${solvedCount} / ${state.defuseThreats.length}`)}
             </span>
-            <h3 style="margin:6px 0 4px;">Мини-игра «Разминирование ПК» в CyberShell (PowerShell / Linux)</h3>
+            <h3 style="margin:6px 0 4px;">Задание 2. «Разминирование ПК» в CyberShell (PowerShell / Linux)</h3>
             <div class="muted">
               Отразите вирусную атаку на виртуальном компьютере до истечения времени, вводя команды вручную в консоль.
             </div>
@@ -2208,111 +2345,6 @@ function renderLabTab(prof) {
           <div style="margin-top:10px; font-size:0.84rem; color:#fca5a5;">
             Примечание к курсу: точный размер штрафа или срок лишения свободы зависит от квалификации по части статьи, суммы ущерба и обстоятельств дела по Жиноят кодекси Ўзбекистон Республикаси.
           </div>
-        </div>
-      ` : ""}
-    </section>
-
-    <section class="card">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
-        <h3 style="margin:0;">Файловая система виртуального ПК</h3>
-        <span class="status-tag ${allScanned ? "tag-done" : "tag-pending"}">
-          УЛИК СОБРАНО: ${scannedCount} / ${PC_ARTIFACTS.length}
-        </span>
-      </div>
-
-      <div class="grid-2">
-        ${PC_ARTIFACTS.map(file => {
-          const isDone = Boolean(scannedMap[file.id]);
-          const isSel = file.id === selectedFile.id;
-          return `
-            <div class="file-item ${isSel ? "selected" : ""}" onclick="selectPcFile('${file.id}')">
-              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-                <strong class="mono" style="color:#7dd3fc;">${escapeHtml(file.name)}</strong>
-                <span class="status-tag ${isDone ? "tag-done" : "tag-pending"}">${isDone ? "ИССЛЕДОВАНО" : "ОЖИДАЕТ СКАН"}</span>
-              </div>
-              <div class="mono muted" style="margin-top:5px; word-break:break-all;">${escapeHtml(file.path)}</div>
-              <div style="margin-top:8px; font-size:0.85rem; color:${isDone ? "#6ee7b7" : "#94a3b8"};">
-                ${isDone ? `Улика зафиксирована: ${escapeHtml(file.role)}` : "Нажмите, чтобы выбрать и просканировать объект"}
-              </div>
-            </div>
-          `;
-        }).join("")}
-      </div>
-
-      <div class="panel" style="margin-top:14px;">
-        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px;">
-          <div>
-            <div class="mono" style="font-weight:700; color:#f8fafc;">Выбранный объект: ${escapeHtml(selectedFile.name)}</div>
-            <div class="mono muted" style="font-size:0.8rem;">SHA-256: ${escapeHtml(selectedFile.hash)}</div>
-          </div>
-          <button type="button" class="primary" onclick="inspectAndCaptureArtifact('${selectedFile.id}')">
-            ${selectedScanned ? "Повторно проверить и зафиксировать улику" : "Сканировать и зафиксировать улику"}
-          </button>
-        </div>
-        <div style="margin-top:10px; font-size:0.92rem;">
-          <strong>Результат анализа:</strong> ${escapeHtml(selectedFile.finding)}
-        </div>
-      </div>
-    </section>
-
-    <section class="card">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
-        <h3 style="margin:0;">Протокол следователя: классификация, вектор атаки и защита ПК</h3>
-        <span class="status-tag ${allScanned ? "tag-done" : "tag-pending"}">Улик собрано: ${scannedCount} / ${PC_ARTIFACTS.length}</span>
-      </div>
-
-      <div class="grid-3">
-        <div>
-          <label class="muted" style="display:block; margin-bottom:6px;">1. Какой вирус / объект сработал?</label>
-          <select id="proto-threat" style="width:100%;">
-            <option value="">— выберите ответ —</option>
-            ${[...PC_ARTIFACTS].sort((x, y) => x.role.localeCompare(y.role, "ru")).map(a => `<option value="${escapeHtml(a.role)}" ${state.protoThreat === a.role ? "selected" : ""}>${escapeHtml(a.role)}</option>`).join("")}
-          </select>
-        </div>
-
-        <div>
-          <label class="muted" style="display:block; margin-bottom:6px;">2. Откуда пришёл вирус / источник?</label>
-          <select id="proto-vector" style="width:100%;">
-            <option value="">— выберите ответ —</option>
-            ${[...PC_ARTIFACTS].sort((x, y) => x.vector.localeCompare(y.vector, "ru")).map(a => `<option value="${escapeHtml(a.vector)}" ${state.protoVector === a.vector ? "selected" : ""}>${escapeHtml(a.vector)}</option>`).join("")}
-          </select>
-        </div>
-
-        <div>
-          <label class="muted" style="display:block; margin-bottom:6px;">3. Как закрыть дыру и защитить ПК?</label>
-          <select id="proto-fix" style="width:100%;">
-            <option value="">— выберите ответ —</option>
-            ${[...PC_ARTIFACTS].sort((x, y) => x.remediation.localeCompare(y.remediation, "ru")).map(a => `<option value="${escapeHtml(a.remediation)}" ${state.protoFix === a.remediation ? "selected" : ""}>${escapeHtml(a.remediation)}</option>`).join("")}
-          </select>
-        </div>
-      </div>
-
-      <div style="margin-top:14px; display:flex; flex-wrap:wrap; align-items:center; gap:10px;">
-        <button type="button" class="primary" onclick="submitInvestigationProtocol()">Защитить ПК и сдать протокол</button>
-        <span class="muted">Проверка работает сразу по нажатию кнопки и начисляет баллы за точный разбор.</span>
-      </div>
-
-      ${state.protoMessage ? `
-        <div class="feedback-box" style="margin-top:12px;">${escapeHtml(state.protoMessage)}</div>
-      ` : ""}
-
-      ${prof.protocolResult ? `
-        <div class="feedback-box ${prof.protocolResult.passed ? "feedback-ok" : "feedback-err"}" style="margin-top:12px;">
-          <div style="font-weight:700; margin-bottom:6px;">
-            ${prof.protocolResult.passed
-              ? "Протокол принят: виртуальный ПК защищён, инцидент расследован корректно."
-              : "Протокол требует уточнения: проверьте отмеченные пункты ниже."}
-          </div>
-          <div class="muted" style="margin-bottom:8px;">
-            Зафиксировано улик при сдаче: ${prof.protocolResult.scannedCount} из ${prof.protocolResult.totalFiles} • Время: ${escapeHtml(prof.protocolResult.submittedAt)}
-          </div>
-          <ul style="margin:0; padding-left:18px;">
-            ${prof.protocolResult.checks.map(ch => `
-              <li style="margin-bottom:4px;">
-                <strong>${escapeHtml(ch.label)}:</strong> ${ch.ok ? "Верно" : "Неверно, перечитайте результаты анализа улик"}
-              </li>
-            `).join("")}
-          </ul>
         </div>
       ` : ""}
     </section>

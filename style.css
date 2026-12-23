@@ -291,7 +291,7 @@ button.primary:hover,
   .grid-2,
   .grid-3,
   .bio-scan-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 /* Переменные и компоненты, которые использует app.js */
@@ -460,4 +460,8 @@ button.warn-btn {
   #cybershell-input {
     min-width: 0;
   }
+}
+
+.mono {
+  overflow-wrap: anywhere;
 }

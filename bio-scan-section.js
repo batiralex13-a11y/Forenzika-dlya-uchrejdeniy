@@ -111,6 +111,8 @@
             <button type="button" class="primary" style="width:100%;" onclick="runBiometricScan()">
               Провести криминалистический скан и SHA-256
             </button>
+            ${rep ? `<button type="button" style="width:100%; margin-top:8px;" onclick="downloadBioReport()">Скачать отчёт (.txt)</button>` : ""}
+            <p class="muted" style="font-size:0.8rem; margin:10px 0 0;">Загруженное фото отправляется в Google Gemini. Не загружайте снимки людей без их согласия, документы и чужие отпечатки. Описание ИИ может ошибаться.</p>
           </div>
 
           <div class="panel">
