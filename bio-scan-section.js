@@ -37,7 +37,7 @@
     const host = ensureBioScanContainer();
 
     // Показываем отдельный раздел сканера только во вкладке "Лаборатория и расследование ПК"
-    if (state.tab !== "lab") {
+    if (state.tab !== "lab" || !getCurrentProfile()) {
       host.innerHTML = "";
       return;
     }

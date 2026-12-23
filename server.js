@@ -6,7 +6,24 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(express.json({ limit: "25mb" }));
-app.use(express.static(__dirname));
+// Отдаём только файлы сайта: server.js, package.json и node_modules наружу не попадают
+["app.js", "bio-scan-section.js", "style.css"].forEach((file) => {
+  app.get(`/${file}`, (req, res) => res.sendFile(path.join(__dirname, file)));
+});
+
+// Не больше 10 запросов к ИИ в минуту с одного адреса, чтобы не израсходовать квоту ключа
+app.set("trust proxy", 1);
+const scanHits = new Map();
+app.use("/api/", (req, res, next) => {
+  const now = Date.now();
+  const recent = (scanHits.get(req.ip) || []).filter((t) => now - t < 60000);
+  if (recent.length >= 10) {
+    return res.status(429).json({ error: "Слишком много запросов. Повторите через минуту." });
+  }
+  recent.push(now);
+  scanHits.set(req.ip, recent);
+  next();
+});
 
 app.get("/", (req, res) => {
   res.sendFile(path.join(__dirname, "index.html"));

@@ -598,9 +598,9 @@ let state = {
   selectedFileId: PC_ARTIFACTS[0].id,
   simTimerSec: 180,
   simRunning: false,
-  protoThreat: PC_ARTIFACTS[0].role,
-  protoVector: PC_ARTIFACTS[0].vector,
-  protoFix: PC_ARTIFACTS[0].remediation,
+  protoThreat: "",
+  protoVector: "",
+  protoFix: "",
   protoMessage: "",
   shellMode: "powershell",
   defuseActive: false,
@@ -803,8 +803,13 @@ function mountStrictYtPlayer(lesson) {
     events: {
       onReady: function (event) {
         try {
-          event.target.mute();
-          event.target.pauseVideo();
+          if (state.videoStartedByUser) {
+            event.target.unMute();
+            event.target.playVideo();
+          } else {
+            event.target.mute();
+            event.target.pauseVideo();
+          }
           if (lastAllowedTime > 0) {
             isEnforcingSeek = true;
             event.target.seekTo(lastAllowedTime, true);
@@ -1053,6 +1058,11 @@ function submitInvestigationProtocol() {
   state.protoFix = fix;
 
   const scannedCount = Object.keys(prof.scannedFiles || {}).length;
+  if (scannedCount < PC_ARTIFACTS.length) {
+    state.protoMessage = `Сначала соберите все улики (${scannedCount} / ${PC_ARTIFACTS.length}), затем сдайте протокол.`;
+    renderAll();
+    return;
+  }
   const checks = [
     { label: "Тип угрозы", ok: threat === PC_ARTIFACTS[0].role, expected: PC_ARTIFACTS[0].role },
     { label: "Источник / вектор атаки", ok: vector === PC_ARTIFACTS[0].vector, expected: PC_ARTIFACTS[0].vector },
@@ -1522,7 +1532,7 @@ function renderLessonsTab(prof) {
                 <div class="panel">
                   <div style="font-weight:700; margin-bottom:8px;">${idx + 1}. ${escapeHtml(qItem.q)}</div>
                   <div style="display:grid; gap:6px;">
-                    ${qItem.options.map((opt, oIdx) => `
+                    ${getOptionOrder(draftKey, qItem.options.length).map(oIdx => [qItem.options[oIdx], oIdx]).map(([opt, oIdx]) => `
                       <label style="display:flex; align-items:center; gap:8px; cursor:pointer; padding:6px 8px; border-radius:8px; background:rgba(255,255,255,0.03);">
                         <input
                           type="radio"
@@ -1730,6 +1740,20 @@ function initMegaMatcherSimulator() {
   calc();
 }
 
+// Порядок вариантов перемешивается один раз за визит; сохраняется исходный номер ответа
+const quizOrder = {};
+function getOptionOrder(key, length) {
+  if (!quizOrder[key]) {
+    const order = Array.from({ length }, (_, i) => i);
+    for (let i = order.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    quizOrder[key] = order;
+  }
+  return quizOrder[key];
+}
+
 function setQuizAnswer(draftKey, optIdx) {
   state.quizDraft[draftKey] = optIdx;
 }
@@ -1890,45 +1914,6 @@ async function runBiometricScan() {
   const typeEl = document.getElementById("bio-scan-type");
   const fileEl = document.getElementById("bio-scan-file");
   const qEl = document.getElementById("bio-scan-q");
-  if (state.bioUploadedDataUrl) {
-    state.bioAiLoading = true;
-    state.bioAiDescription = "";
-    renderAll();
-
-    try {
-      let payloadDataUrl = state.bioUploadedDataUrl;
-      if (state.bioUploadedImage) {
-        const tmpCanvas = document.createElement("canvas");
-        const maxSide = 800;
-        const ratio = Math.min(1, maxSide / Math.max(state.bioUploadedImage.width, state.bioUploadedImage.height));
-        tmpCanvas.width = Math.max(1, Math.round(state.bioUploadedImage.width * ratio));
-        tmpCanvas.height = Math.max(1, Math.round(state.bioUploadedImage.height * ratio));
-        const tmpCtx = tmpCanvas.getContext("2d");
-        tmpCtx.drawImage(state.bioUploadedImage, 0, 0, tmpCanvas.width, tmpCanvas.height);
-        payloadDataUrl = tmpCanvas.toDataURL("image/jpeg", 0.75);
-      }
-
-      const resp = await fetch("/api/forensic-image-scan", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          dataUrl: payloadDataUrl,
-          scanType: state.bioScanType,
-          sourceName: state.bioScanSourceName,
-          sha256: state.bioScanHash
-        })
-      });
-      const data = await resp.json();
-      state.bioAiDescription = resp.ok && data.description
-        ? data.description
-        : (data.error || "Не удалось получить описание от ИИ.");
-    } catch {
-      state.bioAiDescription = "Ошибка сети при обращении к /api/forensic-image-scan.";
-    } finally {
-      state.bioAiLoading = false;
-    }
-  }
-
   if (typeEl) state.bioScanType = typeEl.value;
   if (fileEl) state.bioScanSourceName = (fileEl.value || "").trim() || "sample.bin";
   if (qEl) state.bioScanQuality = Number(qEl.value) || 80;
@@ -1980,11 +1965,23 @@ async function runBiometricScan() {
     renderAll();
 
     try {
+      let payloadDataUrl = state.bioUploadedDataUrl;
+      if (state.bioUploadedImage) {
+        const tmpCanvas = document.createElement("canvas");
+        const maxSide = 800;
+        const ratio = Math.min(1, maxSide / Math.max(state.bioUploadedImage.width, state.bioUploadedImage.height));
+        tmpCanvas.width = Math.max(1, Math.round(state.bioUploadedImage.width * ratio));
+        tmpCanvas.height = Math.max(1, Math.round(state.bioUploadedImage.height * ratio));
+        const tmpCtx = tmpCanvas.getContext("2d");
+        tmpCtx.drawImage(state.bioUploadedImage, 0, 0, tmpCanvas.width, tmpCanvas.height);
+        payloadDataUrl = tmpCanvas.toDataURL("image/jpeg", 0.75);
+      }
+
       const resp = await fetch("/api/forensic-image-scan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          dataUrl: state.bioUploadedDataUrl,
+          dataUrl: payloadDataUrl,
           scanType: state.bioScanType,
           sourceName: state.bioScanSourceName,
           sha256: state.bioScanHash
@@ -2268,21 +2265,24 @@ function renderLabTab(prof) {
         <div>
           <label class="muted" style="display:block; margin-bottom:6px;">1. Какой вирус / объект сработал?</label>
           <select id="proto-threat" style="width:100%;">
-            ${PC_ARTIFACTS.map(a => `<option value="${escapeHtml(a.role)}" ${state.protoThreat === a.role ? "selected" : ""}>${escapeHtml(a.role)}</option>`).join("")}
+            <option value="">— выберите ответ —</option>
+            ${[...PC_ARTIFACTS].sort((x, y) => x.role.localeCompare(y.role, "ru")).map(a => `<option value="${escapeHtml(a.role)}" ${state.protoThreat === a.role ? "selected" : ""}>${escapeHtml(a.role)}</option>`).join("")}
           </select>
         </div>
 
         <div>
           <label class="muted" style="display:block; margin-bottom:6px;">2. Откуда пришёл вирус / источник?</label>
           <select id="proto-vector" style="width:100%;">
-            ${PC_ARTIFACTS.map(a => `<option value="${escapeHtml(a.vector)}" ${state.protoVector === a.vector ? "selected" : ""}>${escapeHtml(a.vector)}</option>`).join("")}
+            <option value="">— выберите ответ —</option>
+            ${[...PC_ARTIFACTS].sort((x, y) => x.vector.localeCompare(y.vector, "ru")).map(a => `<option value="${escapeHtml(a.vector)}" ${state.protoVector === a.vector ? "selected" : ""}>${escapeHtml(a.vector)}</option>`).join("")}
           </select>
         </div>
 
         <div>
           <label class="muted" style="display:block; margin-bottom:6px;">3. Как закрыть дыру и защитить ПК?</label>
           <select id="proto-fix" style="width:100%;">
-            ${PC_ARTIFACTS.map(a => `<option value="${escapeHtml(a.remediation)}" ${state.protoFix === a.remediation ? "selected" : ""}>${escapeHtml(a.remediation)}</option>`).join("")}
+            <option value="">— выберите ответ —</option>
+            ${[...PC_ARTIFACTS].sort((x, y) => x.remediation.localeCompare(y.remediation, "ru")).map(a => `<option value="${escapeHtml(a.remediation)}" ${state.protoFix === a.remediation ? "selected" : ""}>${escapeHtml(a.remediation)}</option>`).join("")}
           </select>
         </div>
       </div>
@@ -2309,7 +2309,7 @@ function renderLabTab(prof) {
           <ul style="margin:0; padding-left:18px;">
             ${prof.protocolResult.checks.map(ch => `
               <li style="margin-bottom:4px;">
-                <strong>${escapeHtml(ch.label)}:</strong> ${ch.ok ? "Верно" : `Неверно (эталон: ${escapeHtml(ch.expected)})`}
+                <strong>${escapeHtml(ch.label)}:</strong> ${ch.ok ? "Верно" : "Неверно, перечитайте результаты анализа улик"}
               </li>
             `).join("")}
           </ul>
