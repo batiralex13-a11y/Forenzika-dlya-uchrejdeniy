@@ -866,7 +866,7 @@ function forcePlayLessonVideo() {
 
   state.videoStartedByUser = true;
 
-  if (!ytLessonPlayer && ytApiReady) {
+  if (!ytLessonPlayer) {
     mountStrictYtPlayer(lesson);
   }
 
@@ -899,7 +899,7 @@ function mountStrictYtPlayer(lesson) {
   destroyYtPlayer();
   lastAllowedTime = state.elapsedSimSec[lesson.id] || 0;
 
-  if (!ytApiReady || !window.YT || !window.YT.Player) {
+  if (!window.YT || !window.YT.Player) {
     return;
   }
 
@@ -954,6 +954,18 @@ function mountStrictYtPlayer(lesson) {
   });
 }
 
+// Если YouTube не загрузился совсем, объясняем это вместо пустого чёрного окна
+function showPlayerBlocked(lesson) {
+  const mount = document.getElementById("lesson-yt-mount");
+  if (!mount) return;
+  mount.innerHTML = `
+    <div style="height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; padding:16px; text-align:center;">
+      <strong>Плеер YouTube не загрузился</strong>
+      <span class="muted">Возможно, его блокирует расширение браузера или сеть. Отключите блокировщик для этого сайта и обновите страницу.</span>
+      <a href="https://youtu.be/${lesson.youtubeId}" target="_blank" rel="noopener noreferrer" style="color:#60a5fa;">Открыть видео на YouTube</a>
+    </div>`;
+}
+
 function startLessonWatcher(lesson) {
   clearInterval(lessonInterval);
   const prof = getCurrentProfile();
@@ -970,11 +982,20 @@ function startLessonWatcher(lesson) {
     destroyYtPlayer();
   }
 
+  let waitTicks = 0;
   lessonInterval = setInterval(() => {
     const curProf = getCurrentProfile();
     if (!curProf || state.tab !== "lessons" || state.selectedLessonId !== lesson.id || !state.videoModalOpen) return;
 
     if (!state.fallbackActive[lesson.id]) {
+      if (!ytLessonPlayer) {
+        // API мог загрузиться позже: пробуем создать плеер ещё раз
+        if (window.YT && window.YT.Player) {
+          mountStrictYtPlayer(lesson);
+        } else if (++waitTicks === 12) {
+          showPlayerBlocked(lesson);
+        }
+      }
       if (ytLessonPlayer && typeof ytLessonPlayer.getPlayerState === "function" && window.YT) {
         const playerState = ytLessonPlayer.getPlayerState();
 
