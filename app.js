@@ -2499,7 +2499,7 @@ function renderLabTab(prof) {
       </div>
 
       <div class="panel" style="background:#050b16; border-color:#1e293b;">
-        <div class="mono" style="max-height:190px; overflow:auto; font-size:0.84rem; line-height:1.5; color:#cbd5e1; margin-bottom:10px;">
+        <div id="shell-log" class="mono" style="max-height:190px; overflow:auto; font-size:0.84rem; line-height:1.5; color:#cbd5e1; margin-bottom:10px;">
           ${state.shellLogs.map(line => `<div>${escapeHtml(line)}</div>`).join("")}
         </div>
         <form onsubmit="submitShellForm(event)" style="display:flex; gap:8px; align-items:center;">
@@ -2539,6 +2539,11 @@ function renderLabTab(prof) {
   `;
 
   drawBioScanPreview();
+  // Показываем последние строки консоли (после того как вёрстка полностью обновится)
+  requestAnimationFrame(() => {
+    const log = document.getElementById("shell-log");
+    if (log) log.scrollTop = log.scrollHeight;
+  });
 }
 
 function selectPcFile(fileId) {
