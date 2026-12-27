@@ -20,7 +20,7 @@ app.use((req, res, next) => {
   next();
 });
 // Отдаём только файлы сайта: server.js, package.json и node_modules наружу не попадают
-["app.js", "bio-scan-section.js", "scene3d.js", "style.css", "admin.js"].forEach((file) => {
+["app.js", "bio-scan-section.js", "scene3d.js", "style.css", "admin.js", "logo.webp"].forEach((file) => {
   app.get(`/${file}`, (req, res) => res.sendFile(path.join(__dirname, file)));
 });
 

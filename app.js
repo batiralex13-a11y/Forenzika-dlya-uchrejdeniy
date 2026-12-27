@@ -1325,6 +1325,7 @@ function renderAll() {
   if (!prof) {
     root.innerHTML = `
       <section class="card" style="max-width: 560px; margin: 28px auto;">
+        <img class="auth-logo" src="/logo.webp" width="1200" height="675" alt="Digital Forensics — Investigate, Analyze, Uncover" />
         <span class="status-tag tag-pending">АВТОРИЗАЦИЯ И СОХРАНЕНИЕ ПРОГРЕССА</span>
         <h1 style="margin: 10px 0 6px;">Вход в профиль слушателя</h1>
         <p class="muted">
