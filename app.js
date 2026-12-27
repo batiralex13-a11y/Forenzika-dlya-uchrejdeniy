@@ -727,6 +727,52 @@ async function handleLoginOrRegister(e) {
   renderAll();
 }
 
+async function handlePasswordReset(e) {
+  e.preventDefault();
+  const username = document.getElementById("reset-user").value.trim();
+  const code = document.getElementById("reset-code").value.trim();
+  const password = document.getElementById("reset-pass").value;
+  const msg = document.getElementById("reset-message");
+  const account = () => {
+    const all = loadAccounts();
+    return { all, prof: Object.prototype.hasOwnProperty.call(all, username) ? all[username] : null };
+  };
+
+  if (!account().prof) {
+    msg.textContent = "На этом устройстве нет профиля с таким логином (проверьте большие и маленькие буквы).";
+    return;
+  }
+  try {
+    const resp = await fetch("/api/reset-verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ login: username, code })
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      msg.textContent = data.error || "Не удалось проверить код.";
+      return;
+    }
+    const { all, prof } = account();
+    // Один код нельзя использовать повторно на этом устройстве
+    if (data.expires <= (prof.lastResetExpires || 0)) {
+      msg.textContent = "Этот код уже использован.";
+      return;
+    }
+    const salt = Array.from(window.crypto.getRandomValues(new Uint8Array(16))).map(b => b.toString(16).padStart(2, "0")).join("");
+    prof.salt = salt;
+    prof.passwordHash = await hashPassword(password, salt);
+    prof.lastResetExpires = data.expires;
+    delete prof.password;
+    state.accounts = all;
+    saveAccounts(all);
+    e.target.reset();
+    msg.textContent = "Пароль изменён. Теперь войдите с новым паролем.";
+  } catch {
+    msg.textContent = "Ошибка сети. Повторите позже.";
+  }
+}
+
 function logoutProfile() {
   clearInterval(lessonInterval);
   destroyYtPlayer();
@@ -1302,6 +1348,17 @@ function renderAll() {
           <div id="auth-error" style="color:#fca5a5; font-size:0.88rem; min-height:20px;"></div>
           <button type="submit" class="primary">Войти или создать профиль</button>
         </form>
+        <details style="margin-top:14px;">
+          <summary style="cursor:pointer;">Забыли пароль?</summary>
+          <p class="muted">Напишите администратору свой логин и получите код. Код действует 30 минут. Сброс работает на том устройстве, где вы учились.</p>
+          <form onsubmit="handlePasswordReset(event)" style="display:grid; gap:10px;">
+            <input id="reset-user" type="text" placeholder="Ваш логин" required />
+            <input id="reset-code" type="text" placeholder="Код от администратора" autocomplete="off" required />
+            <input id="reset-pass" type="password" placeholder="Новый пароль" autocomplete="new-password" required />
+            <div id="reset-message" style="min-height:20px; font-size:0.88rem;"></div>
+            <button type="submit">Задать новый пароль</button>
+          </form>
+        </details>
       </section>
     `;
     return;

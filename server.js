@@ -1,5 +1,6 @@
 const express = require("express");
 const path = require("path");
+const crypto = require("crypto");
 const { GoogleGenAI } = require("@google/genai");
 
 const app = express();
@@ -19,7 +20,7 @@ app.use((req, res, next) => {
   next();
 });
 // Отдаём только файлы сайта: server.js, package.json и node_modules наружу не попадают
-["app.js", "bio-scan-section.js", "scene3d.js", "style.css"].forEach((file) => {
+["app.js", "bio-scan-section.js", "scene3d.js", "style.css", "admin.js"].forEach((file) => {
   app.get(`/${file}`, (req, res) => res.sendFile(path.join(__dirname, file)));
 });
 
@@ -51,6 +52,57 @@ app.use("/api/", (req, res, next) => {
 
 // Тело запроса читаем только после проверки лимита; клиент присылает сжатое фото до 800 px
 app.use("/api/", express.json({ limit: "3mb" }));
+
+// ---------- Сброс забытого пароля по коду администратора ----------
+// Пароли учеников сервер не получает и не хранит. ADMIN_PASSWORD задаётся в Render → Environment.
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "";
+const RESET_TTL_MS = 30 * 60 * 1000;
+// Короткий пароль администратора отключает сброс: его можно было бы подобрать
+const resetKey = ADMIN_PASSWORD.length >= 14
+  ? crypto.scryptSync(ADMIN_PASSWORD, "cyberforensics-reset-v1", 32)
+  : null;
+
+const sha = (text) => crypto.createHash("sha256").update(String(text)).digest();
+const sameText = (a, b) => crypto.timingSafeEqual(sha(a), sha(b));
+const signReset = (login, expires) =>
+  crypto.createHmac("sha256", resetKey).update(JSON.stringify([login, expires])).digest("hex").slice(0, 16);
+const cleanLogin = (value) => (typeof value === "string" ? value.trim().slice(0, 64) : "");
+
+const adminFails = new Map();
+app.post("/api/admin/reset-code", (req, res) => {
+  if (!resetKey) {
+    return res.status(503).json({ error: "Сброс не настроен: задайте ADMIN_PASSWORD (не короче 14 символов)." });
+  }
+  const now = Date.now();
+  const fails = (adminFails.get(req.ip) || []).filter((t) => now - t < 15 * 60 * 1000);
+  if (fails.length >= 5) {
+    return res.status(429).json({ error: "Слишком много неверных попыток. Подождите 15 минут." });
+  }
+  const { adminPassword, login } = req.body || {};
+  if (typeof adminPassword !== "string" || !sameText(adminPassword, ADMIN_PASSWORD)) {
+    fails.push(now);
+    adminFails.set(req.ip, fails);
+    return res.status(403).json({ error: "Неверный пароль администратора." });
+  }
+  const name = cleanLogin(login);
+  if (!name) return res.status(400).json({ error: "Укажите логин ученика." });
+  const expires = now + RESET_TTL_MS;
+  res.json({ code: `${expires.toString(36)}-${signReset(name, expires)}` });
+});
+
+app.post("/api/reset-verify", (req, res) => {
+  const { login, code } = req.body || {};
+  const match = /^([0-9a-z]{6,12})-([0-9a-f]{16})$/.exec(String(code || "").trim().toLowerCase());
+  const expires = match ? parseInt(match[1], 36) : 0;
+  if (!resetKey || !match || expires < Date.now() || !sameText(match[2], signReset(cleanLogin(login), expires))) {
+    return res.status(400).json({ error: "Код неверный или просрочен." });
+  }
+  res.json({ ok: true, expires });
+});
+
+app.get("/admin", (req, res) => {
+  res.sendFile(path.join(__dirname, "admin.html"));
+});
 
 app.get("/", (req, res) => {
   res.sendFile(path.join(__dirname, "index.html"));

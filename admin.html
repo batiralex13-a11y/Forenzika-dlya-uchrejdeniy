@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <title>Администратор — сброс пароля</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <section class="card" style="max-width: 560px; margin: 28px auto;">
+      <h1 style="margin-top:0;">Код для сброса пароля</h1>
+      <p class="muted">Убедитесь, что просит сам ученик. Код действует 30 минут. Пароли учеников здесь не видны.</p>
+      <form id="admin-form" style="display:grid; gap:10px;">
+        <input id="admin-pass" type="password" placeholder="Пароль администратора" autocomplete="current-password" required />
+        <input id="admin-login" type="text" placeholder="Логин ученика (буква в букву)" autocomplete="off" required />
+        <button type="submit" class="primary">Получить код</button>
+      </form>
+      <div id="admin-result" class="feedback-box mono" style="min-height:24px;"></div>
+    </section>
+  </div>
+  <script src="/admin.js"></script>
+</body>
+</html>
