@@ -19,8 +19,13 @@ app.use((req, res, next) => {
   next();
 });
 // Отдаём только файлы сайта: server.js, package.json и node_modules наружу не попадают
-["app.js", "bio-scan-section.js", "style.css"].forEach((file) => {
+["app.js", "bio-scan-section.js", "scene3d.js", "style.css"].forEach((file) => {
   app.get(`/${file}`, (req, res) => res.sendFile(path.join(__dirname, file)));
+});
+
+// Библиотеку three.js отдаём со своего сервера, без сторонних CDN
+["three.module.js", "three.core.js"].forEach((file) => {
+  app.get(`/vendor/${file}`, (req, res) => res.sendFile(path.join(__dirname, "node_modules", "three", "build", file)));
 });
 
 // Не больше 10 запросов к ИИ в минуту с одного адреса, чтобы не израсходовать квоту ключа
