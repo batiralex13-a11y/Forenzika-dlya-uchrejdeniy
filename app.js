@@ -910,7 +910,6 @@ function mountStrictYtPlayer(lesson) {
     videoId: lesson.youtubeId,
     playerVars: {
       autoplay: 0,
-      mute: 1,
       controls: 0,
       disablekb: 1,
       fs: 0,
@@ -925,9 +924,6 @@ function mountStrictYtPlayer(lesson) {
           if (state.videoStartedByUser) {
             event.target.unMute();
             event.target.playVideo();
-          } else {
-            event.target.mute();
-            event.target.pauseVideo();
           }
           if (lastAllowedTime > 0) {
             isEnforcingSeek = true;
@@ -941,19 +937,18 @@ function mountStrictYtPlayer(lesson) {
       onStateChange: function (event) {
         if (!window.YT) return;
         if (event.data === window.YT.PlayerState.PLAYING) {
-          if (!state.videoStartedByUser) {
-            try {
-              event.target.pauseVideo();
-            } catch {}
-            return;
-          }
+          // Запуск засчитываем и по кнопке сайта, и по кнопке самого плеера.
+          // Защитный слой включаем только теперь, когда видео действительно идёт.
+          state.videoStartedByUser = true;
           isEnforcingSeek = false;
+          const overlay = document.querySelector(".lock-overlay");
+          if (overlay) overlay.style.display = "block";
         }
-        if (event.data === window.YT.PlayerState.PAUSED && state.videoStartedByUser && state.videoModalOpen) {
-          try {
-            event.target.playVideo();
-          } catch {}
-        }
+      },
+      onError: function () {
+        // Видео удалено или запрещено к встраиванию: сразу открываем конспект
+        state.fallbackActive[lesson.id] = true;
+        renderAll();
       }
     }
   });
@@ -983,20 +978,15 @@ function startLessonWatcher(lesson) {
       if (ytLessonPlayer && typeof ytLessonPlayer.getPlayerState === "function" && window.YT) {
         const playerState = ytLessonPlayer.getPlayerState();
 
-        if (!state.videoStartedByUser) {
-          if (playerState === window.YT.PlayerState.PLAYING || playerState === window.YT.PlayerState.BUFFERING) {
-            try {
-              ytLessonPlayer.pauseVideo();
-            } catch {}
-          }
-          updateLessonCompletionUI(lesson);
-          return;
+        // Если браузер не дал запустить видео, убираем слой, чтобы можно было нажать ▶ в плеере
+        const overlay = document.querySelector(".lock-overlay");
+        if (overlay && playerState !== window.YT.PlayerState.PLAYING && playerState !== window.YT.PlayerState.BUFFERING) {
+          overlay.style.display = "none";
         }
 
-        if (playerState === window.YT.PlayerState.PAUSED) {
-          try {
-            ytLessonPlayer.playVideo();
-          } catch {}
+        if (!state.videoStartedByUser) {
+          updateLessonCompletionUI(lesson);
+          return;
         }
 
         if (typeof ytLessonPlayer.getCurrentTime === "function") {
@@ -1628,6 +1618,7 @@ function renderLessonsTab(prof) {
             <div id="lesson-yt-mount" style="position:absolute; inset:0; width:100%; height:100%;"></div>
             <div
               class="lock-overlay"
+              style="display:none;"
               onclick="forcePlayLessonVideo()"
               title="${state.videoStartedByUser ? "Пауза и перемотка заблокированы" : "Нажмите, чтобы запустить видеоурок со звуком"}"
             ></div>
@@ -1659,7 +1650,7 @@ function renderLessonsTab(prof) {
             <span class="muted">
               ${state.videoStartedByUser
                 ? "Видео запущено со звуком; пауза и перемотка вперёд/назад заблокированы."
-                : "Видео изначально на паузе. Нажмите «Запустить видеоурок» для начала просмотра со звуком."}
+                : "Нажмите ▶ прямо на видео или «Запустить видеоурок»."}
             </span>
             <button type="button" class="warn-btn" onclick="toggleLessonFallback('${lesson.id}')">
               ${state.fallbackActive[lesson.id] ? "Показать плеер YouTube" : "Если ошибка 153 — открыть конспект и зачёт"}
