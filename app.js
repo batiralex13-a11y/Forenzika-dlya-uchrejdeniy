@@ -522,6 +522,49 @@ const PC_ARTIFACTS = [
   }
 ];
 
+// Инструменты осмотра: что увидит следователь, и правильный вердикт по каждому объекту
+const LAB_TOOLS = [
+  { id: "path", label: "Путь и имя" },
+  { id: "header", label: "Содержимое файла" },
+  { id: "autorun", label: "Автозагрузка" },
+  { id: "net", label: "Сеть и процессы" }
+];
+const LAB_VERDICTS = [
+  { id: "malware", label: "Вредоносный" },
+  { id: "copy", label: "Неясно: снять образ и исследовать копию" },
+  { id: "legit", label: "Легитимный" }
+];
+const LAB_CLUES = {
+  "art-ransom": {
+    verdict: "malware",
+    path: "Папка загрузок, двойное расширение .exe.locked, имя маскируется под счёт на оплату.",
+    header: "Заголовок не читается, энтропия близка к максимальной. Рядом лежит записка с требованием выкупа.",
+    autorun: "Записей в автозагрузке с этим именем нет.",
+    net: "Перед шифрованием был вход по RDP (порт 3389) с неизвестного адреса, затем массовое изменение файлов."
+  },
+  "art-startup": {
+    verdict: "malware",
+    path: "Скрипт лежит в папке Startup пользователя, имя похоже на «обновление Windows».",
+    header: "Текстовый VBS: скрыто запускает загрузчик и обращается к внешнему узлу.",
+    autorun: "Запускается при каждом входе пользователя в систему.",
+    net: "После входа в систему идут регулярные исходящие запросы на неизвестный адрес."
+  },
+  "art-container": {
+    verdict: "copy",
+    path: "Отдельная папка хранилища на диске D:, расширение .hc (контейнер VeraCrypt).",
+    header: "Высокая энтропия, заголовка формата нет. Так выглядит и резервная копия, и скрытые данные.",
+    autorun: "Сам по себе не запускается.",
+    net: "Сетевой активности не связано."
+  },
+  "art-svchost": {
+    verdict: "legit",
+    path: "C:\\Windows\\System32 — штатное расположение системного файла.",
+    header: "Исполняемый файл с действительной подписью Microsoft (учебные данные).",
+    autorun: "Запускается диспетчером служб Windows, это нормально.",
+    net: "Обычные системные соединения, родительский процесс services.exe."
+  }
+};
+
 const DEFUSE_THREATS = [
   {
     id: "crypter",
@@ -1076,6 +1119,7 @@ function resetAndStartSim() {
   state.simRunning = true;
   prof.scannedFiles = {};
   prof.custodyLog = [];
+  state.labChecks = {};
   prof.scanDone = false;
   prof.protocolResult = null;
   state.protoMessage = "Таймер запущен (03:00). Выберите файлы виртуального ПК и нажмите «Сканировать и зафиксировать улику».";
@@ -1106,6 +1150,51 @@ function inspectAndCaptureArtifact(fileId) {
   recalcPoints(prof);
   persistCurrentProfile();
   renderAll();
+}
+
+function runLabTool(fileId, toolId) {
+  state.labChecks = state.labChecks || {};
+  state.labChecks[fileId] = state.labChecks[fileId] || {};
+  state.labChecks[fileId][toolId] = true;
+  state.simRunning = true;
+  startSimCountdown();
+  renderAll();
+}
+
+function giveLabVerdict(fileId, verdict) {
+  const done = Object.keys((state.labChecks || {})[fileId] || {}).length;
+  if (done < 2) {
+    state.protoMessage = "Сначала проверьте объект минимум двумя инструментами.";
+    renderAll();
+    return;
+  }
+  if (LAB_CLUES[fileId].verdict !== verdict) {
+    state.simTimerSec = Math.max(0, state.simTimerSec - 10);
+    state.protoMessage = "Вердикт не подтверждается уликами: штраф 10 секунд. Проверьте объект ещё раз.";
+    renderAll();
+    return;
+  }
+  inspectAndCaptureArtifact(fileId);
+}
+
+function renderLabInspector(file, captured) {
+  const checks = (state.labChecks || {})[file.id] || {};
+  const clues = LAB_TOOLS.filter(t => captured || checks[t.id])
+    .map(t => `<li style="margin-bottom:4px;"><strong>${t.label}:</strong> ${escapeHtml(LAB_CLUES[file.id][t.id])}</li>`)
+    .join("");
+  const buttons = (items, fn, isOn) => items
+    .map(t => `<button type="button" class="${isOn(t.id) ? "success" : ""}" onclick="${fn}('${file.id}', '${t.id}')">${t.label}</button>`)
+    .join("");
+  return `
+    <div style="margin-top:10px; display:flex; flex-wrap:wrap; gap:8px;">
+      ${captured ? "" : buttons(LAB_TOOLS, "runLabTool", id => checks[id])}
+    </div>
+    ${clues ? `<ul style="margin:10px 0 0; padding-left:18px; font-size:0.9rem;">${clues}</ul>` : `<p class="muted" style="margin:10px 0 0;">Выберите инструмент, чтобы получить первую зацепку.</p>`}
+    ${captured
+      ? `<div class="feedback-box feedback-ok"><strong>Заключение:</strong> ${escapeHtml(file.finding)}</div>`
+      : `<div style="margin-top:12px;"><strong>Ваш вердикт</strong> (после двух проверок):</div>
+         <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:8px;">${buttons(LAB_VERDICTS, "giveLabVerdict", () => false)}</div>`}
+  `;
 }
 
 function submitInvestigationProtocol() {
@@ -1189,7 +1278,7 @@ function startDefuseGame() {
   state.shellLogs = [
     "[ALERT] Обнаружена скоординированная вирусная атака на виртуальный ПК!",
     "[INFO] Обезвредьте все 3 узла угрозы в консоли до истечения 02:00.",
-    `[HINT] Введите команду в консоль (${state.shellMode === "powershell" ? "PowerShell" : "Linux"}) или наберите help.`
+    "[HINT] Наберите help: сначала найдите угрозы командами разведки, потом обезвредьте."
   ];
   recalcPoints(prof);
   persistCurrentProfile();
@@ -1221,11 +1310,10 @@ function runShellCommand(rawCmd) {
   }
 
   if (lower === "help") {
-    state.shellLogs.push("Доступные команды обезвреживания:");
-    state.defuseThreats.forEach(t => {
-      const targetCmd = state.shellMode === "powershell" ? t.psCmd : t.linCmd;
-      state.shellLogs.push(`  • ${targetCmd}  — снять угрозу ${t.codeName} (${t.title})`);
-    });
+    const help = state.shellMode === "powershell"
+      ? ["Разведка: Get-Process | Get-StartupItem | netstat -ano", "Реагирование: Stop-ThreatProcess -Pid <номер> | Remove-StartupHook -Name <имя> | Block-HostPort -Port <порт>"]
+      : ["Разведка: ps aux | ls /etc/cron.d | ss -tlnp", "Реагирование: pkill -9 -f <имя процесса> | rm -rf /etc/cron.d/<файл> | ufw deny <порт>/tcp"];
+    state.shellLogs.push(...help);
     renderAll();
     return;
   }
@@ -1239,6 +1327,20 @@ function runShellCommand(rawCmd) {
   if (!state.defuseActive && state.defuseThreats.every(t => !t.solved)) {
     state.defuseActive = true;
     ensureDefuseLoop();
+  }
+
+  const recon = {
+    "get-process": ["PID 812   svchost.exe     норма", "PID 4412  crypt_daemon    массово открывает файлы пользователя"],
+    "ps aux": ["root   812  systemd-journal   норма", "user  4412  crypt_daemon      CPU 93%, перебирает /home"],
+    "get-startupitem": ["OneDrive          подписано", "win_update_check  без подписи, скрытый запуск"],
+    "ls /etc/cron.d": ["e2scrub_all   штатная задача", "sys_payload   создан сегодня, запускает неизвестный файл"],
+    "netstat -ano": ["TCP 0.0.0.0:443    LISTENING    норма", "TCP 0.0.0.0:3389   ESTABLISHED  внешний неизвестный адрес"],
+    "ss -tlnp": ["LISTEN 0.0.0.0:443    nginx   норма", "LISTEN 0.0.0.0:3389   неизвестный процесс, внешнее подключение"]
+  }[lower];
+  if (recon) {
+    state.shellLogs.push(...recon);
+    renderAll();
+    return;
   }
 
   const matched = state.defuseThreats.find(t => {
@@ -1291,6 +1393,8 @@ function submitShellForm(e) {
   const val = input.value;
   input.value = "";
   runShellCommand(val);
+  const next = document.getElementById("cybershell-input");
+  if (next) next.focus({ preventScroll: true });
 }
 
 function formatTime(sec) {
@@ -2261,7 +2365,7 @@ function renderLabTab(prof) {
               </div>
               <div class="mono muted" style="margin-top:5px; word-break:break-all;">${escapeHtml(file.path)}</div>
               <div style="margin-top:8px; font-size:0.85rem; color:${isDone ? "#6ee7b7" : "#94a3b8"};">
-                ${isDone ? `Улика зафиксирована: ${escapeHtml(file.role)}` : "Нажмите, чтобы выбрать и просканировать объект"}
+                ${isDone ? `Улика зафиксирована: ${escapeHtml(file.role)}` : "Нажмите, чтобы выбрать и исследовать объект"}
               </div>
             </div>
           `;
@@ -2274,13 +2378,8 @@ function renderLabTab(prof) {
             <div class="mono" style="font-weight:700; color:#f8fafc;">Выбранный объект: ${escapeHtml(selectedFile.name)}</div>
             <div class="mono muted" style="font-size:0.8rem;">SHA-256: ${escapeHtml(selectedFile.hash)}</div>
           </div>
-          <button type="button" class="primary" onclick="inspectAndCaptureArtifact('${selectedFile.id}')">
-            ${selectedScanned ? "Повторно проверить и зафиксировать улику" : "Сканировать и зафиксировать улику"}
-          </button>
         </div>
-        <div style="margin-top:10px; font-size:0.92rem;">
-          <strong>Результат анализа:</strong> ${escapeHtml(selectedFile.finding)}
-        </div>
+        ${renderLabInspector(selectedFile, selectedScanned)}
       </div>
       ${(prof.custodyLog || []).length ? `
         <div class="panel" style="margin-top:14px;">
@@ -2390,9 +2489,10 @@ function renderLabTab(prof) {
               </div>
               <div style="font-weight:700; margin-top:6px;">${escapeHtml(th.title)}</div>
               <div class="muted" style="margin-top:4px; font-size:0.86rem;">${escapeHtml(th.desc)}</div>
-              <div style="margin-top:8px;">
+              <details style="margin-top:8px;">
+                <summary class="muted" style="cursor:pointer;">Подсказка</summary>
                 <code class="mono" style="font-size:0.78rem; color:#93c5fd;">${escapeHtml(cmdHint)}</code>
-              </div>
+              </details>
             </div>
           `;
         }).join("")}
