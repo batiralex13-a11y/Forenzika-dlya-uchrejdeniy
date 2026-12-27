@@ -567,10 +567,23 @@ function saveAccounts(accounts) {
   safeStorage.set(STORAGE_KEY, JSON.stringify(accounts));
 }
 
-function createFreshProfile(username, password, institutionId) {
+// Пароль не храним открытым текстом: только соль и хеш PBKDF2
+async function hashPassword(password, salt) {
+  const enc = new TextEncoder();
+  const key = await window.crypto.subtle.importKey("raw", enc.encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await window.crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: enc.encode(salt), iterations: 150000 },
+    key,
+    256
+  );
+  return Array.from(new Uint8Array(bits)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function createFreshProfile(username, salt, passwordHash, institutionId) {
   return {
     username,
-    password,
+    salt,
+    passwordHash,
     institutionId: institutionId || "mag",
     createdAt: new Date().toLocaleString("ru-RU"),
     watchedLessons: {},
@@ -663,7 +676,7 @@ function recalcPoints(prof) {
   prof.totalPoints = watchedCount * 20 + quizSum * 15 + scannedCount * 10 + protoPts + defusePts;
 }
 
-function handleLoginOrRegister(e) {
+async function handleLoginOrRegister(e) {
   e.preventDefault();
   const username = (document.getElementById("auth-user").value || "").trim();
   const password = document.getElementById("auth-pass").value || "";
@@ -675,16 +688,33 @@ function handleLoginOrRegister(e) {
     return;
   }
 
+  if (username in Object.prototype) {
+    errEl.textContent = "Этот логин занят системой, выберите другой.";
+    return;
+  }
+  if (!window.crypto || !window.crypto.subtle) {
+    errEl.textContent = "Откройте сайт по защищённому адресу https://";
+    return;
+  }
+
   const accounts = loadAccounts();
-  if (accounts[username]) {
-    if (accounts[username].password !== password) {
+  const existing = accounts[username];
+  const salt = (existing && existing.salt) ||
+    Array.from(window.crypto.getRandomValues(new Uint8Array(16))).map(b => b.toString(16).padStart(2, "0")).join("");
+  const passwordHash = await hashPassword(password, salt);
+
+  if (existing) {
+    // Старые профили с открытым паролем переводим на хеш при первом входе
+    const ok = existing.passwordHash ? existing.passwordHash === passwordHash : existing.password === password;
+    if (!ok) {
       errEl.textContent = "Неверный пароль для этого профиля.";
       return;
     }
-    accounts[username].institutionId = institutionId;
-    recalcPoints(accounts[username]);
+    Object.assign(existing, { salt, passwordHash, institutionId });
+    delete existing.password;
+    recalcPoints(existing);
   } else {
-    accounts[username] = createFreshProfile(username, password, institutionId);
+    accounts[username] = createFreshProfile(username, salt, passwordHash, institutionId);
   }
 
   state.accounts = accounts;
@@ -1252,7 +1282,7 @@ function renderAll() {
         <span class="status-tag tag-pending">АВТОРИЗАЦИЯ И СОХРАНЕНИЕ ПРОГРЕССА</span>
         <h1 style="margin: 10px 0 6px;">Вход в профиль слушателя</h1>
         <p class="muted">
-          Укажите логин, пароль и образовательное направление. При каждом входе требуется пароль вашего профиля, а весь прогресс сохраняется даже после выхода или перехода на другие сайты.
+          Укажите логин, пароль и образовательное направление. Прогресс сохраняется только в этом браузере на этом устройстве. Не используйте пароль от почты или других сайтов.
         </p>
         <form onsubmit="handleLoginOrRegister(event)" style="display: grid; gap: 12px; margin-top: 14px;">
           <div>
